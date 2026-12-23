@@ -1,0 +1,36 @@
+name: Update profile activity
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '27 4 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: profile-activity
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Render the public contribution calendar
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/contents/activity.py?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > activity.py
+          python3 activity.py
+      - name: Update the graphic if it changed
+        run: |
+          endpoint="repos/$GITHUB_REPOSITORY/contents/activity.svg"
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/contents/" --jq '.[] | select(.name == "activity.svg") | .sha')
+          args=()
+          if [[ -n "$sha" ]]; then
+            gh api "$endpoint" -H 'Accept: application/vnd.github.raw+json' > previous.svg
+            if cmp -s previous.svg activity.svg; then exit 0; fi
+            args+=(-f "sha=$sha")
+          fi
+          base64 -w0 activity.svg > encoded
+          gh api -X PUT "$endpoint" -f message="Refresh profile activity" -F content=@encoded "${args[@]}" --jq '.commit.html_url'
